@@ -42,6 +42,7 @@ h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .chip{background:var(--card2);border:2px solid transparent;color:var(--txt);border-radius:99px;padding:8px 12px;font-size:15px}
 .chip.on{border-color:var(--acc);background:#312e81}
+textarea{width:100%;background:var(--bg);border:1px solid var(--card2);color:var(--txt);border-radius:12px;padding:13px;font-size:16px;margin-bottom:10px;font-family:inherit;resize:vertical}
 input[type=text],input[type=number],input[type=date]{width:100%;background:var(--bg);border:1px solid var(--card2);color:var(--txt);border-radius:12px;padding:13px;font-size:18px;margin-bottom:10px}
 .btn{width:100%;background:var(--acc);color:#fff;border:0;border-radius:14px;padding:15px;font-size:16px;font-weight:700;margin-top:4px}
 .btn.sec{background:var(--card2);margin-top:8px}
@@ -188,8 +189,9 @@ const dShort = t => new Date(t).toLocaleDateString('es-ES', {day: 'numeric', mon
 const debtBudgetDelta = () => rd(S.debts.reduce((a, d) => a + d.payments.reduce((b, p) =>
   b + (p.budget && monthKey(new Date(p.ts)) === S.month ? (d.dir === 'owed' ? p.amount : -p.amount) : 0), 0), 0));
 let debtTab = 'owed';
+// Tu mitad de lo compartido (solo orientativa: NO resta del Tricount)
 const sharedOffset = () => Math.round(S.expenses.filter(e => e.shared).reduce((a, e) => a + half(e.amount), 0) * 100) / 100;
-const tricountDebt = () => Math.round((S.tricount.base - sharedOffset()) * 100) / 100;
+const tricountDebt = () => Math.round(S.tricount.base * 100) / 100;
 const availOf = c => c.budget + (c.roll || 0);
 const pctOf = c => { const a = availOf(c); return a > 0 ? spentOf(c.id) / a * 100 : (spentOf(c.id) > 0 ? 101 : 0); };
 const colorOf = p => p > 100 ? 'var(--bad)' : p >= 80 ? 'var(--warn)' : 'var(--ok)';
@@ -245,7 +247,7 @@ function render() {
     const rt = S.reminders.reduce((a, r) => a + r.amount, 0) + Math.max(0, debt);
     h += `<h2><span>📌 Para el mes que viene</span><span>${fmt(rt)}</span></h2><div class="card">`;
     h += `<div class="fixed"><span>💳 Tricount <small style="color:var(--mut)">· deuda con tu pareja</small></span><b style="color:${debt < 0 ? 'var(--ok)' : 'inherit'}">${debt < 0 ? 'Te deben ' + fmt(-debt) : fmt(debt)}</b></div>`;
-    if (off) h += `<div class="meta" style="padding:2px 0 8px"><span>Descontado por gastos compartidos: ${fmt(off)} (de ${fmt(S.tricount.base)})</span></div>`;
+    if (off) h += `<div class="meta" style="padding:2px 0 8px"><span>👥 Compartido este mes: tu mitad ≈ ${fmt(off)} (orientativo, no resta)</span></div>`;
     h += S.reminders.map(r => `<div class="fixed"><span>${esc(r.emoji)} ${esc(r.name)}</span><span>${fmt(r.amount)}</span></div>`).join('');
     h += `</div>`;
   }
@@ -301,7 +303,7 @@ function addSheet(preCat, preKind) {
     </div>
     <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe (€)">
     <input type="text" id="note" placeholder="Nota (opcional)">
-    <label class="share" id="shRow"><input type="checkbox" id="sh"><span>👥 Compartido con mi pareja<small id="shInfo">Resta la mitad de lo que debes del Tricount</small></span></label>
+    <label class="share" id="shRow"><input type="checkbox" id="sh"><span>👥 Compartido con mi pareja<small id="shInfo">Solo orientativo: no resta del Tricount</small></span></label>
     <button class="btn" id="ok">Guardar gasto</button>`);
   const refresh = () => {
     const cat = S.cats.find(c => c.id === sel);
@@ -314,8 +316,8 @@ function addSheet(preCat, preKind) {
     o.querySelector('#ok').textContent = out ? 'Guardar ganancia' : pd ? 'Guardar pendiente' : (tr ? 'Guardar pérdida' : 'Guardar gasto');
     const a = parseFloat(String(o.querySelector('#amt').value).replace(',', '.'));
     o.querySelector('#shInfo').textContent = o.querySelector('#sh').checked && a > 0
-      ? 'Se descontarán ' + fmt(half(a)) + ' del Tricount'
-      : 'Resta la mitad de lo que debes del Tricount';
+      ? 'Tu mitad: ' + fmt(half(a)) + ' (orientativo, no resta)'
+      : 'Solo orientativo: no resta del Tricount';
   };
   o.querySelector('#x').onclick = closeSheet;
   o.querySelectorAll('.chip[data-id]').forEach(b => b.onclick = () => {
@@ -351,7 +353,7 @@ function addSheet(preCat, preKind) {
     if (cat.tracker) return invLossToast(cat, `💸 −${fmt(exp.amount)}`);
     const after = pctOf(cat);
     const rest = availOf(cat) - spentOf(cat.id);
-    const extra = shared ? ` · Tricount −${fmt(half(exp.amount))}` : '';
+    const extra = shared ? ` · 👥 tu mitad ${fmt(half(exp.amount))}` : '';
     if (before <= 100 && after > 100) toast(`🔴 Te has pasado en ${cat.name} por ${fmt(-rest)}${extra}`, 'var(--bad)');
     else if (before < 90 && after >= 90 && after <= 100) toast(`🟠 ${cat.name}: ya llevas el 90% (quedan ${fmt(rest)})${extra}`, 'var(--warn)');
     else if (before < 80 && after >= 80 && after <= 100) toast(`🟠 ${cat.name}: ya llevas el 80% (quedan ${fmt(rest)})${extra}`, 'var(--warn)');
@@ -483,6 +485,7 @@ function invTotalHTML() {
   return `<div style="background:var(--card2);border-radius:14px;padding:12px;margin:6px 0 12px">
     <div class="meta"><span>📊 Balance total · ${fmtD(t.from)} – ${fmtD(t.to)}</span><button id="invTot" aria-label="Editar balance total" style="background:none;border:0;color:var(--txt);font-size:18px;padding:0 4px">✏️</button></div>
     <div style="font-size:26px;font-weight:800;color:${balCol(t.amount)};margin:2px 0 6px">${sgn(t.amount)}</div>
+    ${t.note ? `<div style="font-size:13px;color:var(--mut);white-space:pre-wrap;margin:0 0 8px">📝 ${esc(t.note)}</div>` : ''}
     <div class="meta"><span>Apuntado en la app después del ${fmtD(t.to)}</span><b style="color:${balCol(i.after)}">${sgn(i.after)}</b></div>
     <div class="meta" style="margin-top:4px"><span>Total hasta hoy</span><b style="color:${balCol(i.total)}">${sgn(i.total)}</b></div>
   </div>`;
@@ -497,6 +500,7 @@ function invTotalSheet(catId) {
     <input type="date" id="to" value="${t ? t.to : dayStr(Date.now())}">
     <div class="chips"><button class="chip" data-s="win">🏆 Ganado</button><button class="chip" data-s="loss">💸 Perdido</button></div>
     <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe total (€)" value="${t ? Math.abs(t.amount) : ''}">
+    <textarea id="tnote" rows="4" placeholder="Nota (opcional): por ejemplo, qué incluye o si es aproximado">${esc(t && t.note ? t.note : '')}</textarea>
     <button class="btn" id="ok">Guardar</button>
     ${t ? '<button class="btn danger" id="del" style="margin-top:12px">🗑️ Quitar balance total</button>' : ''}`);
   const refresh = () => o.querySelectorAll('[data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === sign));
@@ -509,7 +513,7 @@ function invTotalSheet(catId) {
     if (!from || !to) return toast('Pon las dos fechas', 'var(--warn)');
     if (from > to) return toast('La fecha "desde" es posterior a "hasta"', 'var(--warn)');
     if (isNaN(a) || a < 0) return o.querySelector('#amt').focus();
-    S.invTotal = {from, to, amount: sign === 'loss' ? -rd(a) : rd(a)};
+    S.invTotal = {from, to, amount: sign === 'loss' ? -rd(a) : rd(a), note: o.querySelector('#tnote').value.trim()};
     save(); render(); catSheet(catId);
     toast('✅ Balance total guardado', 'var(--ok)');
   };
@@ -526,16 +530,35 @@ function editExpense(expId, catId) {
   const o = openSheet(`<h3>${out ? '🏆 Editar ganancia' : (c.tracker ? '💸 Editar pérdida' : '📝 Editar gasto')} <button class="icon-btn" id="x">✕</button></h3>
     <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe (€)" value="${exp.amount}">
     <input type="text" id="note" placeholder="Nombre / nota (opcional)" value="${esc(exp.note || '')}">
+    ${out ? '' : `<div class="meta" style="margin:2px 0 8px"><span>Categoría</span></div>
+    <div class="chips" id="mv">${S.cats.map(k => `<button class="chip ${k.id === catId ? 'on' : ''}" data-mv="${esc(k.id)}">${esc(k.emoji)} ${esc(k.name)}</button>`).join('')}</div>`}
+    ${(out || c.tracker) ? '' : `<label class="share" id="shEd"><input type="checkbox" id="shE" ${exp.shared ? 'checked' : ''}><span>👥 Compartido con mi pareja<small>Solo orientativo: no resta del Tricount</small></span></label>`}
     <button class="btn" id="ok">Guardar cambios</button>
     <button class="btn danger" id="del" style="margin-top:12px">🗑️ Borrar este ${out ? 'movimiento' : (c.tracker ? 'inversión' : 'gasto')}</button>`);
   o.querySelector('#x').onclick = closeSheet;
+  let dest = catId;
+  const syncSh = () => {
+    const sh = o.querySelector('#shEd'); if (!sh) return;
+    const dc = S.cats.find(k => k.id === dest);
+    sh.style.display = dc && dc.tracker ? 'none' : 'flex';
+  };
+  o.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => {
+    dest = b.dataset.mv;
+    o.querySelectorAll('[data-mv]').forEach(x => x.classList.toggle('on', x === b));
+    syncSh();
+  });
   o.querySelector('#ok').onclick = () => {
     const newAmount = parseFloat(String(o.querySelector('#amt').value).replace(',', '.'));
     if (!(newAmount > 0)) { o.querySelector('#amt').focus(); return; }
     exp.amount = Math.round(newAmount * 100) / 100;
     exp.note = o.querySelector('#note').value.trim();
+    const dc = S.cats.find(k => k.id === dest) || c;
+    exp.cat = dc.id;
+    const shE = o.querySelector('#shE');
+    if (dc.tracker) delete exp.shared;
+    else if (shE) { if (shE.checked) exp.shared = true; else delete exp.shared; }
     save(); closeSheet(); render(); catSheet(catId);
-    toast(`✅ ${c.name}: cambios guardados`, 'var(--ok)');
+    toast(dc.id !== catId ? `✅ Movido a ${dc.emoji} ${dc.name}` : `✅ ${c.name}: cambios guardados`, 'var(--ok)');
   };
   o.querySelector('#del').onclick = () => {
     if (!confirm('¿Borrar este movimiento?')) return;
@@ -554,7 +577,7 @@ function catSheet(id) {
     ${c.tracker ? `<div class="meta" style="margin-bottom:8px"><span>Ganado ${fmt(wins)}</span><b style="color:${bal >= 0 ? 'var(--ok)' : 'var(--bad)'}">Balance ${sgn(bal)}</b></div>` : ''}
     ${c.tracker ? invTotalHTML() : ''}
     ${c.tracker ? pendListHTML(id) : ''}
-    ${list.length ? list.map(e => { const out = e.kind === 'out'; return `<div class="exp"><div><span style="color:${out ? 'var(--ok)' : 'inherit'}">${out ? '+' : ''}${fmt(e.amount)}${out ? ' ganado' : (c.tracker ? ' perdido' : '')}</span>${e.shared ? ' 👥' : ''}<small>${new Date(e.ts).toLocaleDateString('es-ES', {day: 'numeric', month: 'short'})}${e.note ? ' · ' + esc(e.note) : ''}${e.shared ? ' · Tricount −' + fmt(half(e.amount)) : ''}</small></div><div><button data-edit="${esc(e.id)}" aria-label="Editar" style="background:none;border:0;color:var(--txt);padding:6px;font-size:18px">✏️</button><button data-del="${esc(e.id)}" aria-label="Borrar">🗑️</button></div></div>`; }).join('') : '<div class="empty">Aún no hay movimientos este mes</div>'}
+    ${list.length ? list.map(e => { const out = e.kind === 'out'; return `<div class="exp"><div><span style="color:${out ? 'var(--ok)' : 'inherit'}">${out ? '+' : ''}${fmt(e.amount)}${out ? ' ganado' : (c.tracker ? ' perdido' : '')}</span>${e.shared ? ' 👥' : ''}<small>${new Date(e.ts).toLocaleDateString('es-ES', {day: 'numeric', month: 'short'})}${e.note ? ' · ' + esc(e.note) : ''}${e.shared ? ' · tu mitad ' + fmt(half(e.amount)) : ''}</small></div><div><button data-edit="${esc(e.id)}" aria-label="Editar" style="background:none;border:0;color:var(--txt);padding:6px;font-size:18px">✏️</button><button data-del="${esc(e.id)}" aria-label="Borrar">🗑️</button></div></div>`; }).join('') : '<div class="empty">Aún no hay movimientos este mes</div>'}
     ${c.tracker ? `${overLimit(c) ? `<div style="color:var(--bad);padding:10px;text-align:center;font-weight:600;border-radius:12px;background:var(--card2);margin-top:12px">⚠️ Te has pasado del límite: pérdida ${fmt(sp)} de ${fmt(availOf(c))} (${fmt(sp - availOf(c))} de más)</div>` : ''}<button class="btn" id="addIn">💸 Perdido</button><button class="btn sec" id="addOut">🏆 Ganado</button><button class="btn sec" id="addPend">⏳ Pendiente</button>` : `<button class="btn" id="add">➕ Añadir gasto aquí</button>`}`);
   o.querySelector('#x').onclick = closeSheet;
   if (c.tracker) {
@@ -696,9 +719,9 @@ function settingsSheet() {
     <h2><span>💸 Variables</span><span style="text-transform:none">acumula ↻ · juego 🎰</span></h2>
     ${S.cats.map(c => `<div class="set-row" data-c="${esc(c.id)}"><input type="text" value="${esc(c.emoji)}" data-k="emoji" style="flex:none;width:46px;text-align:center;padding:10px 4px"><input type="text" value="${esc(c.name)}" data-k="name"><input type="number" step="0.01" value="${c.budget}" data-k="budget"><label>↻<input type="checkbox" data-k="carry" ${c.carry ? 'checked' : ''}></label><label>🎰<input type="checkbox" data-k="tracker" ${c.tracker ? 'checked' : ''}></label><button class="icon-btn" data-delc="${esc(c.id)}">🗑️</button></div>`).join('')}
     <button class="btn sec" id="addC">➕ Añadir categoría</button>
-    <h2><span>💳 Tricount (lo que debo a mi pareja)</span><span style="text-transform:none">0 = quitarlo</span></h2>
+    <h2><span>💳 Tricount (lo que debo, a mano)</span><span style="text-transform:none">0 = quitarlo</span></h2>
     <div class="set-row"><input type="number" step="0.01" id="trbase" value="${S.tricount.base}" style="flex:1"></div>
-    <div class="meta" style="margin:-2px 2px 8px"><span>Ahora debes ${fmt(tricountDebt())} (descontados ${fmt(sharedOffset())} de gastos compartidos)</span></div>
+    <div class="meta" style="margin:-2px 2px 8px"><span>Lo cambias tú a mano. Gastos compartidos este mes: tu mitad ≈ ${fmt(sharedOffset())} (solo orientativo)</span></div>
     <h2><span>📌 Recordatorios mes que viene</span></h2>
     ${S.reminders.map(r => `<div class="set-row" data-r="${esc(r.id)}"><input type="text" value="${esc(r.emoji)}" data-k="emoji" style="flex:none;width:46px;text-align:center;padding:10px 4px"><input type="text" value="${esc(r.name)}" data-k="name"><input type="number" step="0.01" value="${r.amount}" data-k="amount"><button class="icon-btn" data-delr="${esc(r.id)}">🗑️</button></div>`).join('')}
     <button class="btn sec" id="addR">➕ Añadir recordatorio</button>
