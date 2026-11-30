@@ -111,12 +111,17 @@ function defaults() {
 }
 
 let S;
+let recovering = false; // true mientras se decide si recuperar una copia interna (no se guarda nada)
 function load() {
-  try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
-  if (!S || !S.cats) S = defaults();
+  let raw = null;
+  try { raw = localStorage.getItem(KEY); } catch (e) {}
+  S = null;
+  if (raw) { try { S = JSON.parse(raw); } catch (e) { try { localStorage.setItem(KEY + '_corrupt', raw); } catch (e2) {} } }
+  const fresh = !S || !S.cats;
+  if (fresh) { S = defaults(); recovering = true; }
   normalize();
   rollover();
-  save();
+  if (!fresh) save();
 }
 // Migra datos de versiones anteriores sin perder nada
 function normalize() {
@@ -134,12 +139,17 @@ function normalize() {
   }
   if (!Array.isArray(S.debts)) S.debts = [];
   if (S.invTotal === undefined) S.invTotal = null;
+  if (!Array.isArray(S.plans)) S.plans = [];
   if (!Array.isArray(S.pend)) S.pend = [];
   S.debts.forEach(d => { if (!Array.isArray(d.payments)) d.payments = []; });
   const inv = S.cats.find(c => c.id === 'inversion');
   if (inv && inv.tracker == null) inv.tracker = true;
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
+function save() {
+  if (recovering) return;
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  mirrorSoon();
+}
 
 // Cambio de mes: archiva gastos y arrastra sobrantes de las categorías con "acumula"
 function rollover() {
@@ -209,7 +219,7 @@ function render() {
   const left = varBudget - varSpent;
   const pct = varBudget > 0 ? Math.min(100, varSpent / varBudget * 100) : 0;
 
-  let h = `<div class="hero">
+  let h = backupBanner() + `<div class="hero">
     <div style="font-size:13px;opacity:.85">Te queda para variables</div>
     <div class="big">${fmt(left)}</div>
     <div class="bar" style="background:#ffffff33"><i style="width:${pct}%;background:#fff"></i></div>
@@ -251,6 +261,8 @@ function render() {
     h += S.reminders.map(r => `<div class="fixed"><span>${esc(r.emoji)} ${esc(r.name)}</span><span>${fmt(r.amount)}</span></div>`).join('');
     h += `</div>`;
   }
+
+  h += plansHTML(free);
 
   // ---- Deudas ----
   const owedT = debtTotal('owed'), oweT = debtTotal('owe'), net = rd(owedT - oweT);
@@ -523,6 +535,218 @@ function invTotalSheet(catId) {
   };
 }
 
+// ================= Copias de seguridad =================
+function idb() {
+  return new Promise((res, rej) => {
+    try {
+      const r = indexedDB.open('presupuesto_bk', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('snap');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    } catch (e) { rej(e); }
+  });
+}
+async function idbPut(k, v) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('snap', 'readwrite'); t.objectStore('snap').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
+async function idbGet(k) { const db = await idb(); return new Promise((res, rej) => { const r = db.transaction('snap').objectStore('snap').get(k); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function idbDel(k) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('snap', 'readwrite'); t.objectStore('snap').delete(k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
+async function idbAll() {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const out = [], r = db.transaction('snap').objectStore('snap').openCursor();
+    r.onsuccess = () => { const c = r.result; if (c) { out.push({key: c.key, val: c.value}); c.continue(); } else res(out); };
+    r.onerror = () => rej(r.error);
+  });
+}
+let mirrorT = null;
+function mirrorSoon() { clearTimeout(mirrorT); mirrorT = setTimeout(mirrorNow, 800); }
+async function mirrorNow() {
+  if (recovering) return;
+  try {
+    const json = JSON.stringify(S), ts = Date.now();
+    await idbPut('last', {ts, json});
+    await idbPut('d' + dayStr(ts), {ts, json});
+    const days = (await idbAll()).map(x => String(x.key)).filter(k => /^d\d/.test(k)).sort();
+    for (const k of days.slice(0, Math.max(0, days.length - 14))) await idbDel(k);
+  } catch (e) {}
+}
+async function snapshotNow(label) {
+  try {
+    const ts = Date.now();
+    await idbPut('p' + ts, {ts, json: JSON.stringify(S), label});
+    const ps = (await idbAll()).map(x => String(x.key)).filter(k => /^p\d/.test(k)).sort();
+    for (const k of ps.slice(0, Math.max(0, ps.length - 6))) await idbDel(k);
+  } catch (e) {}
+}
+// Si el navegador borró los datos pero queda la copia interna, se ofrece recuperarla
+async function tryRecover() {
+  let snap = null;
+  try { snap = await idbGet('last'); } catch (e) {}
+  let d = null;
+  try { d = snap && snap.json ? JSON.parse(snap.json) : null; } catch (e) {}
+  if (!d || !d.cats || !d.fixed) { recovering = false; save(); armAuto(); return; }
+  const o = openSheet(`<h3>🛟 Copia interna encontrada</h3>
+    <div class="meta" style="margin-bottom:12px"><span>Tus datos no estaban en el navegador, pero hay una copia interna del ${new Date(snap.ts).toLocaleString('es-ES', {day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'})} (${(d.expenses || []).length} gastos este mes).</span></div>
+    <button class="btn" id="rec">♻️ Recuperar esa copia</button>
+    <button class="btn sec" id="fresh">Empezar de cero</button>`);
+  o.querySelector('#rec').onclick = () => { S = d; normalize(); rollover(); recovering = false; save(); closeSheet(); render(); toast('♻️ Copia recuperada', 'var(--ok)'); armAuto(); };
+  o.querySelector('#fresh').onclick = () => { if (!confirm('¿Empezar de cero? La copia interna seguirá disponible en Ajustes → Copias internas.')) return; recovering = false; save(); closeSheet(); render(); };
+}
+async function backupsSheet() {
+  let items = [];
+  try { items = (await idbAll()).filter(x => /^[dp]\d/.test(String(x.key)) && x.val && x.val.json).map(x => ({key: String(x.key), ts: x.val.ts, label: x.val.label, json: x.val.json})).sort((a, b) => b.ts - a.ts); } catch (e) {}
+  const o = openSheet(`<h3>🕑 Copias internas <button class="icon-btn" id="x">✕</button></h3>
+    <div class="meta" style="margin-bottom:10px"><span>Se guardan solas dentro del navegador (una por día, las últimas 14). Si borras los datos del sitio también desaparecen, así que guarda copias en Archivos.</span></div>
+    ${items.length ? items.map(i => { let n = '?'; try { n = (JSON.parse(i.json).expenses || []).length; } catch (e) {} return `<div class="exp"><div><span>${new Date(i.ts).toLocaleString('es-ES', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})}${i.label ? ' · ' + esc(i.label) : ''}</span><small>${n} gastos este mes</small></div><div><button data-rs="${esc(i.key)}" style="background:var(--acc);border:0;color:#fff;border-radius:10px;padding:7px 10px;font-size:13px;font-weight:700">Restaurar</button></div></div>`; }).join('') : '<div class="empty">Aún no hay copias internas</div>'}`);
+  o.querySelector('#x').onclick = closeSheet;
+  o.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => {
+    const it = items.find(x => x.key === b.dataset.rs); if (!it) return;
+    if (!confirm('¿Restaurar esta copia? Tus datos actuales se guardan antes como copia interna.')) return;
+    try {
+      const d = JSON.parse(it.json); if (!d.cats || !d.fixed) throw 0;
+      snapshotNow('Antes de restaurar');
+      S = d; normalize(); rollover(); save(); closeSheet(); render(); toast('♻️ Copia restaurada', 'var(--ok)');
+    } catch (e) { alert('Esa copia no es válida'); }
+  });
+}
+
+// ---- Exportación a archivo (la que sobrevive a un borrado del navegador) ----
+const META = 'presupuesto_meta';
+const metaDef = () => ({last: 0, hash: '', freq: 'daily', asked: 0});
+function getMeta() { try { return Object.assign(metaDef(), JSON.parse(localStorage.getItem(META)) || {}); } catch (e) { return metaDef(); } }
+function setMeta(m) { try { localStorage.setItem(META, JSON.stringify(m)); } catch (e) {} }
+const hashStr = t => { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h << 5) + h + t.charCodeAt(i)) | 0; return String(h); };
+const dataHash = () => hashStr(JSON.stringify(S));
+function backupDue() {
+  const m = getMeta();
+  if (m.freq === 'off' || dataHash() === m.hash) return false;
+  const every = m.freq === 'weekly' ? 6.5 * 864e5 : 20 * 36e5;
+  return Date.now() - m.last > every;
+}
+function backupInfo() {
+  const m = getMeta();
+  if (!m.last) return 'Aún no has guardado ninguna copia en un archivo.';
+  const d = Math.floor((Date.now() - m.last) / 864e5);
+  return 'Última copia en archivo: ' + (d === 0 ? 'hoy' : d === 1 ? 'ayer' : 'hace ' + d + ' días') + (dataHash() === m.hash ? ' (sin cambios desde entonces)' : '');
+}
+function backupBanner() {
+  const m = getMeta();
+  if (m.freq === 'off' || dataHash() === m.hash) return '';
+  const d = m.last ? Math.floor((Date.now() - m.last) / 864e5) : null;
+  if (d !== null && d < 3) return '';
+  return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--warn)"><span style="font-size:14px">💾 ${d === null ? 'Aún no has guardado ninguna copia' : 'Hace ' + d + ' días sin copia de seguridad'}</span><button class="btn" data-bk="1" style="width:auto;margin:0;padding:10px 14px;font-size:14px">Guardar</button></div>`;
+}
+let lastExp = 0;
+async function exportBackup(manual) {
+  if (Date.now() - lastExp < 3000) return false; // evita duplicados (toque automático + botón)
+  lastExp = Date.now();
+  const json = JSON.stringify(S, null, 2);
+  const name = 'presupuesto-' + dayStr(Date.now()) + '.json';
+  let done = false;
+  try {
+    const file = new File([json], name, {type: 'application/json'});
+    if (navigator.canShare && navigator.canShare({files: [file]})) {
+      await navigator.share({files: [file], title: 'Copia del presupuesto'});
+      done = true;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const m = getMeta(); m.asked = Date.now(); setMeta(m);
+      if (manual) toast('Copia cancelada', 'var(--warn)');
+      return false;
+    }
+  }
+  if (!done) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([json], {type: 'application/json'}));
+    a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  const m = getMeta(); m.last = Date.now(); m.hash = dataHash(); setMeta(m);
+  toast('💾 Copia guardada: ' + name, 'var(--ok)');
+  render();
+  return true;
+}
+// Automática: en el primer toque tras abrir la app, si toca copia y hay cambios (el navegador exige un gesto del usuario)
+let armed = false;
+function armAuto() {
+  if (armed || recovering || !backupDue() || Date.now() - getMeta().asked < 6 * 36e5) return;
+  armed = true;
+  document.addEventListener('click', () => { armed = false; exportBackup(false); }, {once: true, capture: true});
+}
+
+// ================= Planes (gastos que quizá lleguen) =================
+const planDate = p => p.when ? new Date(p.when + 'T12:00:00').toLocaleDateString('es-ES', {day: 'numeric', month: 'short'}) : '';
+function plansHTML(free) {
+  const pl = S.plans.slice().sort((a, b) => (a.state === 'seguro' ? 0 : 1) - (b.state === 'seguro' ? 0 : 1) || (a.when || '9').localeCompare(b.when || '9'));
+  const now = p => !p.when || p.when.slice(0, 7) === S.month;
+  const sum = (arr, st) => rd(arr.filter(p => (st === 'seguro') === (p.state === 'seguro')).reduce((a, p) => a + (p.amount || 0), 0));
+  const cur = pl.filter(now), later = pl.filter(p => !now(p));
+  const sureNow = sum(cur, 'seguro'), maybeNow = sum(cur, 'posible');
+  const after = rd(free - sureNow);
+  let h = `<h2><span>🗓️ Planes</span><span>${pl.length ? pl.filter(p => p.state === 'seguro').length + ' seguros · ' + pl.filter(p => p.state !== 'seguro').length + ' posibles' : ''}</span></h2><div class="card">`;
+  h += pl.map(p => `<div class="fixed" data-plan="${esc(p.id)}" style="cursor:pointer"><span>${p.state === 'seguro' ? '✅' : '❓'} ${esc(p.name)}${p.when ? ' <small style="color:var(--mut)">· ' + planDate(p) + '</small>' : ''}</span><span>${p.amount ? fmt(p.amount) : '—'}</span></div>`).join('') || '<div class="empty">Sin planes. Apunta lo que quizá vayas a gastar</div>';
+  if (pl.some(p => p.amount)) {
+    h += `<div class="meta" style="padding:8px 0 2px"><span>Seguros este mes: ${fmt(sureNow)}${maybeNow ? ' · posibles ' + fmt(maybeNow) : ''}</span></div>`;
+    h += `<div class="fixed" style="border:0"><span>${after < 0 ? '⚠️ Te faltarían para los seguros' : 'Sin asignar tras los seguros'}</span><b style="color:${after < 0 ? 'var(--bad)' : 'var(--ok)'}">${fmt(Math.abs(after))}</b></div>`;
+    if (later.length) h += `<div class="meta"><span>Más adelante: seguros ${sum(later, 'seguro') ? fmt(sum(later, 'seguro')) : '0,00 €'} · posibles ${fmt(sum(later, 'posible'))}</span></div>`;
+  }
+  h += `<button class="btn sec" data-addplan="1" style="margin-top:10px">➕ Añadir plan</button>`;
+  return h + `</div><div class="meta" style="padding:0 4px"><span>Solo previsión: no toca tu presupuesto hasta que lo conviertas en gasto</span></div>`;
+}
+function planSheet(id) {
+  const p = id ? S.plans.find(x => x.id === id) : null;
+  let state = p ? p.state : 'seguro';
+  const o = openSheet(`<h3>${p ? '🗓️ Editar plan' : '🗓️ Nuevo plan'} <button class="icon-btn" id="x">✕</button></h3>
+    <input type="text" id="pn" placeholder="Qué es (cena de empresa, salida, comprar X…)" value="${p ? esc(p.name) : ''}">
+    <input type="number" id="pa" inputmode="decimal" step="0.01" placeholder="Importe estimado (opcional)" value="${p && p.amount ? p.amount : ''}">
+    <div class="meta" style="margin-bottom:6px"><span>Fecha aproximada (opcional)</span></div>
+    <input type="date" id="pw" value="${p ? p.when || '' : ''}">
+    <div class="chips"><button class="chip" data-st="seguro">✅ Seguro</button><button class="chip" data-st="posible">❓ Posible</button></div>
+    <button class="btn" id="ok">Guardar</button>
+    ${p ? '<button class="btn sec" id="cv" style="margin-top:12px">💸 Convertir en gasto</button><button class="btn danger" id="del" style="margin-top:12px">🗑️ Borrar plan</button>' : ''}`);
+  const refresh = () => o.querySelectorAll('[data-st]').forEach(b => b.classList.toggle('on', b.dataset.st === state));
+  o.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { state = b.dataset.st; refresh(); });
+  refresh();
+  o.querySelector('#x').onclick = closeSheet;
+  const read = () => {
+    const name = o.querySelector('#pn').value.trim();
+    if (!name) { o.querySelector('#pn').focus(); return null; }
+    const a = parseFloat(String(o.querySelector('#pa').value).replace(',', '.'));
+    return {name, amount: a > 0 ? rd(a) : 0, when: o.querySelector('#pw').value || '', state};
+  };
+  o.querySelector('#ok').onclick = () => {
+    const v = read(); if (!v) return;
+    if (p) Object.assign(p, v); else S.plans.push({id: uid(), ...v});
+    save(); closeSheet(); render();
+  };
+  if (p) {
+    o.querySelector('#del').onclick = () => { if (!confirm('¿Borrar este plan?')) return; S.plans = S.plans.filter(x => x.id !== id); save(); closeSheet(); render(); };
+    o.querySelector('#cv').onclick = () => convertPlan(id);
+  }
+}
+function convertPlan(id) {
+  const p = S.plans.find(x => x.id === id); if (!p) return;
+  let cat = (S.cats.find(c => !c.tracker) || S.cats[0]).id;
+  const o = openSheet(`<h3>💸 Convertir en gasto <button class="icon-btn" id="x">✕</button></h3>
+    <div class="meta" style="margin-bottom:8px"><span>${esc(p.name)}</span></div>
+    <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe real (€)" value="${p.amount || ''}">
+    <div class="chips" id="cc">${S.cats.filter(c => !c.tracker).map(c => `<button class="chip" data-cc="${esc(c.id)}">${esc(c.emoji)} ${esc(c.name)}</button>`).join('')}</div>
+    <button class="btn" id="ok">Apuntar el gasto</button>`);
+  const refresh = () => o.querySelectorAll('[data-cc]').forEach(b => b.classList.toggle('on', b.dataset.cc === cat));
+  o.querySelectorAll('[data-cc]').forEach(b => b.onclick = () => { cat = b.dataset.cc; refresh(); });
+  refresh();
+  o.querySelector('#x').onclick = () => planSheet(id);
+  o.querySelector('#ok').onclick = () => {
+    const a = parseFloat(String(o.querySelector('#amt').value).replace(',', '.'));
+    if (!(a > 0)) return o.querySelector('#amt').focus();
+    S.expenses.push({id: uid(), cat, amount: rd(a), note: p.name, ts: Date.now()});
+    S.plans = S.plans.filter(x => x.id !== id);
+    save(); closeSheet(); render();
+    const c = S.cats.find(x => x.id === cat);
+    toast(`✅ ${c ? c.emoji + ' ' + c.name : ''}: ${fmt(rd(a))} apuntado`, 'var(--ok)');
+  };
+}
+
 function editExpense(expId, catId) {
   const c = S.cats.find(x => x.id === catId); if (!c) return;
   const exp = S.expenses.find(e => e.id === expId); if (!exp) return;
@@ -725,8 +949,11 @@ function settingsSheet() {
     <h2><span>📌 Recordatorios mes que viene</span></h2>
     ${S.reminders.map(r => `<div class="set-row" data-r="${esc(r.id)}"><input type="text" value="${esc(r.emoji)}" data-k="emoji" style="flex:none;width:46px;text-align:center;padding:10px 4px"><input type="text" value="${esc(r.name)}" data-k="name"><input type="number" step="0.01" value="${r.amount}" data-k="amount"><button class="icon-btn" data-delr="${esc(r.id)}">🗑️</button></div>`).join('')}
     <button class="btn sec" id="addR">➕ Añadir recordatorio</button>
-    <h2><span>Datos</span></h2>
-    <button class="btn sec" id="exp">⬇️ Exportar copia (JSON)</button>
+    <h2><span>💾 Copias de seguridad</span></h2>
+    <div class="meta" style="margin:0 2px 8px"><span>${backupInfo()}</span></div>
+    <div class="chips" id="fq"><button class="chip" data-fq="daily">Cada día</button><button class="chip" data-fq="weekly">Cada semana</button><button class="chip" data-fq="off">Solo manual</button></div>
+    <button class="btn sec" id="exp">⬇️ Guardar copia ahora (JSON)</button>
+    <button class="btn sec" id="inbk">🕑 Copias internas (restaurar)</button>
     <button class="btn sec" id="imp">⬆️ Importar copia</button>
     <button class="btn danger" id="rst">Vaciar gastos del mes</button>
     <input type="file" id="file" accept="application/json" hidden>`);
@@ -760,16 +987,16 @@ function settingsSheet() {
   o.querySelectorAll('[data-delc]').forEach(b => b.onclick = () => { if (confirm('¿Quitar categoría y sus gastos del mes?')) { S.cats = S.cats.filter(x => x.id !== b.dataset.delc); S.expenses = S.expenses.filter(e => e.cat !== b.dataset.delc); save(); settingsSheet(); } });
   o.querySelector('#addF').onclick = () => { S.fixed.push({id: uid(), emoji: '🔒', name: 'Nuevo', amount: 0, counted: true, paid: false}); save(); settingsSheet(); };
   o.querySelector('#addC').onclick = () => { S.cats.push({id: uid(), emoji: '🏷️', name: 'Nueva', budget: 0, carry: false, roll: 0}); save(); settingsSheet(); };
-  o.querySelector('#exp').onclick = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 2)], {type: 'application/json'}));
-    a.download = 'presupuesto-' + S.month + '.json'; a.click();
-  };
+  o.querySelector('#exp').onclick = () => exportBackup(true);
+  o.querySelector('#inbk').onclick = backupsSheet;
+  const syncFq = () => o.querySelectorAll('[data-fq]').forEach(b => b.classList.toggle('on', b.dataset.fq === getMeta().freq));
+  o.querySelectorAll('[data-fq]').forEach(b => b.onclick = () => { const m = getMeta(); m.freq = b.dataset.fq; setMeta(m); syncFq(); armAuto(); });
+  syncFq();
   o.querySelector('#imp').onclick = () => o.querySelector('#file').click();
   o.querySelector('#file').onchange = e => {
     const f = e.target.files[0]; if (!f) return;
     f.text().then(t => {
-      try { const d = JSON.parse(t); if (!d.cats || !d.fixed) throw 0; S = d; normalize(); rollover(); save(); closeSheet(); render(); toast('Copia importada', 'var(--ok)'); }
+      try { const d = JSON.parse(t); if (!d.cats || !d.fixed) throw 0; if (!confirm('Esto reemplaza tus datos actuales (antes se guarda una copia interna). ¿Continuar?')) return; snapshotNow('Antes de importar'); S = d; normalize(); rollover(); save(); closeSheet(); render(); toast('Copia importada', 'var(--ok)'); }
       catch (err) { alert('Archivo no válido'); }
     });
   };
@@ -779,6 +1006,9 @@ function settingsSheet() {
 document.getElementById('btnAdd').onclick = () => addSheet();
 document.getElementById('btnSettings').onclick = settingsSheet;
 document.getElementById('app').addEventListener('click', e => {
+  if (e.target.closest('[data-bk]')) return exportBackup(true);
+  const pl = e.target.closest('[data-plan]'); if (pl) return planSheet(pl.dataset.plan);
+  if (e.target.closest('[data-addplan]')) return planSheet(null);
   const qb = e.target.closest('[data-qk]');
   if (qb) { const row = qb.closest('[data-q]'); return quickInv(row.dataset.q, qb.dataset.qk, row.querySelector('.qamt').value); }
   if (e.target.closest('.qrow')) return;
@@ -789,9 +1019,11 @@ document.getElementById('app').addEventListener('click', e => {
   const f = e.target.closest('[data-fix]');
   if (f) { const x = S.fixed.find(y => y.id === f.dataset.fix); if (x) { x.paid = !x.paid; save(); render(); } }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { rollover(); save(); render(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { rollover(); save(); render(); armAuto(); } });
 
 load(); render();
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+if (recovering) tryRecover(); else armAuto();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
