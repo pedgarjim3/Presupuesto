@@ -22,6 +22,9 @@ h2{font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.08em
 .card{background:var(--card);border-radius:16px;padding:14px;margin-bottom:10px}
 .cat{cursor:pointer}
 .qrow{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.qtip{grid-column:1/-1;display:flex;gap:6px}
+.qtip button{flex:1;background:var(--card2);border:2px solid transparent;color:var(--txt);border-radius:10px;padding:7px 2px;font-size:13px}
+.qtip button.on{border-color:var(--acc);background:#312e81}
 .qrow input{grid-column:1/-1;min-width:0;margin:0!important;padding:11px!important;font-size:17px!important}
 .qb{border:0;border-radius:12px;padding:11px 2px;font-size:13px;font-weight:700;color:#0f172a;white-space:nowrap}
 .qb.win{background:var(--ok)}
@@ -177,6 +180,13 @@ function rollover() {
 const half = a => Math.round(a * 50 + 1e-6) / 100;
 const sgn = n => (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n));
 const rawInOf = id => S.expenses.filter(e => e.cat === id && e.kind !== 'out').reduce((a, e) => a + e.amount, 0);
+// ---- Tipo de inversión: casino / deportivas / otro ----
+const TIPOS = [['dep', '⚽', 'Deportivas'], ['cas', '🎰', 'Casino'], ['otro', '➕', 'Otro']];
+const tipoOf = e => TIPOS.some(t => t[0] === e.tipo) ? e.tipo : 'otro';
+const tipoLbl = k => { const t = TIPOS.find(x => x[0] === k) || TIPOS[2]; return t[1] + ' ' + t[2]; };
+let invTipo = (() => { try { return localStorage.getItem('presupuesto_tipo') || 'dep'; } catch (e) { return 'dep'; } })();
+function setTipo(k) { invTipo = k; try { localStorage.setItem('presupuesto_tipo', k); } catch (e) {} }
+const tipoChips = (sel, attr) => TIPOS.map(t => `<button class="chip ${t[0] === sel ? 'on' : ''}" ${attr}="${t[0]}">${t[1]} ${t[2]}</button>`).join('');
 const winsOf = id => S.expenses.filter(e => e.cat === id && e.kind === 'out').reduce((a, e) => a + e.amount, 0);
 // Gasto de una categoría. En las de juego/inversión solo cuenta la pérdida neta (metido − ganado, mínimo 0)
 // Pendientes (apuestas sin resolver): cuentan como dinero en juego solo si son de este mes
@@ -244,7 +254,7 @@ function render() {
       ${c.tracker && (inn || wins) ? `<div class="meta" style="margin-top:6px"><span>Perdido ${fmt(inn)} · Ganado ${fmt(wins)}</span><b style="color:${bal >= 0 ? 'var(--ok)' : 'var(--bad)'}">Balance ${sgn(bal)}</b></div>` : ''}
       ${c.tracker && pendAllOf(c.id) ? `<div class="meta" style="margin-top:6px"><span>⏳ Pendiente ${fmt(pendAllOf(c.id))}</span><span style="color:var(--mut)">${pendOf(c.id) === pendAllOf(c.id) ? 'cuenta en la pérdida' : pendOf(c.id) ? 'cuenta ' + fmt(pendOf(c.id)) : 'de meses anteriores'}</span></div>` : ''}
       ${c.tracker && S.invTotal ? invHomeLine() : ''}
-      ${c.tracker ? `<div class="qrow" data-q="${esc(c.id)}"><input type="number" class="qamt" inputmode="decimal" step="0.01" placeholder="€"><button class="qb win" data-qk="out">🏆 Ganado</button><button class="qb loss" data-qk="in">💸 Perdido</button><button class="qb pend" data-qk="pend">⏳ Pendiente</button></div>` : ''}
+      ${c.tracker ? `<div class="qrow" data-q="${esc(c.id)}"><div class="qtip">${TIPOS.map(t => `<button data-qt="${t[0]}" class="${t[0] === invTipo ? 'on' : ''}">${t[1]} ${t[2]}</button>`).join('')}</div><input type="number" class="qamt" inputmode="decimal" step="0.01" placeholder="€"><button class="qb win" data-qk="out">🏆 Ganado</button><button class="qb loss" data-qk="in">💸 Perdido</button><button class="qb pend" data-qk="pend">⏳ Pendiente</button></div>` : ''}
     </div>`;
   });
 
@@ -313,6 +323,7 @@ function addSheet(preCat, preKind) {
       <button class="chip" data-kind="out">🏆 Ganado</button>
       <button class="chip" data-kind="pend">⏳ Pendiente</button>
     </div>
+    <div class="chips" id="tipoRow" style="display:none">${tipoChips(invTipo, 'data-tp')}</div>
     <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe (€)">
     <input type="text" id="note" placeholder="Nota (opcional)">
     <label class="share" id="shRow"><input type="checkbox" id="sh"><span>👥 Compartido con mi pareja<small id="shInfo">Solo orientativo: no resta del Tricount</small></span></label>
@@ -321,6 +332,8 @@ function addSheet(preCat, preKind) {
     const cat = S.cats.find(c => c.id === sel);
     const tr = !!(cat && cat.tracker);
     o.querySelector('#kindRow').style.display = tr ? 'flex' : 'none';
+    o.querySelector('#tipoRow').style.display = tr ? 'flex' : 'none';
+    o.querySelectorAll('[data-tp]').forEach(b => b.classList.toggle('on', b.dataset.tp === invTipo));
     o.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('on', b.dataset.kind === kind));
     o.querySelector('#shRow').style.display = tr ? 'none' : 'flex';
     const out = tr && kind === 'out', pd = tr && kind === 'pend';
@@ -338,6 +351,7 @@ function addSheet(preCat, preKind) {
     refresh();
   });
   o.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; refresh(); });
+  o.querySelectorAll('[data-tp]').forEach(b => b.onclick = () => { setTipo(b.dataset.tp); refresh(); });
   o.querySelector('#sh').onchange = refresh;
   o.querySelector('#amt').oninput = refresh;
   refresh();
@@ -347,7 +361,7 @@ function addSheet(preCat, preKind) {
     const cat = S.cats.find(c => c.id === sel);
     const isOut = !!cat.tracker && kind === 'out';
     if (cat.tracker && kind === 'pend') {
-      const pe = {id: uid(), cat: sel, amount: rd(amount), note: o.querySelector('#note').value.trim(), ts: Date.now()};
+      const pe = {id: uid(), cat: sel, amount: rd(amount), note: o.querySelector('#note').value.trim(), ts: Date.now(), tipo: invTipo};
       S.pend.push(pe); save(); closeSheet(); render();
       return invLossToast(cat, `⏳ ${fmt(pe.amount)} pendiente`);
     }
@@ -355,6 +369,7 @@ function addSheet(preCat, preKind) {
     const before = pctOf(cat);
     const exp = {id: uid(), cat: sel, amount: Math.round(amount * 100) / 100, note: o.querySelector('#note').value.trim(), ts: Date.now()};
     if (isOut) exp.kind = 'out';
+    if (cat.tracker) exp.tipo = invTipo;
     if (shared) exp.shared = true;
     S.expenses.push(exp);
     save(); closeSheet(); render();
@@ -387,16 +402,16 @@ function quickInv(catId, kind, raw) {
   if (!(amount > 0)) { toast('Escribe un importe', 'var(--warn)'); return; }
   const amt = rd(amount);
   if (kind === 'pend') {
-    S.pend.push({id: uid(), cat: catId, amount: amt, note: '', ts: Date.now()});
+    S.pend.push({id: uid(), cat: catId, amount: amt, note: '', ts: Date.now(), tipo: invTipo});
     save(); render();
     return invLossToast(cat, `⏳ ${fmt(amt)} pendiente`);
   }
-  const exp = {id: uid(), cat: catId, amount: amt, note: '', ts: Date.now()};
+  const exp = {id: uid(), cat: catId, amount: amt, note: '', ts: Date.now(), tipo: invTipo};
   if (kind === 'out') exp.kind = 'out';
   S.expenses.push(exp);
   save(); render();
-  if (kind === 'out') return toast(`🏆 +${fmt(amt)} · Balance del mes ${sgn(rd(winsOf(catId) - rawInOf(catId)))}`, 'var(--ok)');
-  invLossToast(cat, `💸 −${fmt(amt)}`);
+  if (kind === 'out') return toast(`🏆 ${tipoLbl(invTipo)} +${fmt(amt)} · Balance del mes ${sgn(rd(winsOf(catId) - rawInOf(catId)))}`, 'var(--ok)');
+  invLossToast(cat, `💸 ${tipoLbl(invTipo)} −${fmt(amt)}`);
 }
 
 function pendListHTML(catId) {
@@ -434,7 +449,7 @@ function resolveSheet(pid, catId) {
   refresh();
   const done = () => { S.pend = S.pend.filter(x => x.id !== pid); };
   const addExp = (amount, out) => {
-    const e = {id: uid(), cat: catId, amount, note: p.note || '', ts: Date.now()};
+    const e = {id: uid(), cat: catId, amount, note: p.note || '', ts: Date.now(), tipo: tipoOf(p)};
     if (out) e.kind = 'out';
     S.expenses.push(e);
   };
@@ -484,11 +499,31 @@ function invTotalInfo() {
   const after = rd(S.history.flatMap(h => h.expenses).concat(S.expenses)
     .filter(e => ids.includes(e.cat) && e.ts > lim)
     .reduce((a, e) => a + (e.kind === 'out' ? e.amount : -e.amount), 0));
-  return {after, total: rd(t.amount + after)};
+  const split = {};
+  TIPOS.forEach(([k]) => {
+    const base = (t.split && t.split[k]) || [0, 0];
+    const a = rd(S.history.flatMap(h => h.expenses).concat(S.expenses)
+      .filter(e => ids.includes(e.cat) && e.ts > lim && tipoOf(e) === k)
+      .reduce((s, e) => s + (e.kind === 'out' ? e.amount : -e.amount), 0));
+    split[k] = {after: a, lo: rd(base[0] + a), hi: rd(base[1] + a), has: !!(t.split && t.split[k]) || a !== 0};
+  });
+  return {after, total: rd(t.amount + after), split};
+}
+// "−245 a −295 €" / "+30 a +80 €" / "+20 €"
+function rangeTxt(lo, hi) {
+  if (Math.abs(lo - hi) < 0.005) return sgn(lo);
+  const [a, b] = lo < 0 && hi < 0 ? [Math.max(lo, hi), Math.min(lo, hi)] : [Math.min(lo, hi), Math.max(lo, hi)];
+  return sgn(a).replace(/\s?€/, '') + ' a ' + sgn(b);
+}
+function splitHTML(i) {
+  return TIPOS.filter(([k]) => i.split[k].has).map(([k, em, nm]) => {
+    const x = i.split[k], col = (x.lo + x.hi) / 2 >= 0 ? 'var(--ok)' : 'var(--bad)';
+    return `<div class="meta" style="margin-top:4px"><span>${em} ${nm}${x.after ? ' <small>(' + sgn(x.after) + ' desde entonces)</small>' : ''}</span><b style="color:${col}">${rangeTxt(x.lo, x.hi)}</b></div>`;
+  }).join('');
 }
 function invHomeLine() {
   const t = S.invTotal, i = invTotalInfo();
-  return `<div class="meta" style="margin-top:6px"><span>📊 Total desde ${fmtD(t.from)}</span><b style="color:${balCol(i.total)}">${sgn(i.total)}</b></div>`;
+  return `<div class="meta" style="margin-top:6px"><span>📊 Total desde ${fmtD(t.from)}</span><b style="color:${balCol(i.total)}">${sgn(i.total)}</b></div>${splitHTML(i)}`;
 }
 function invTotalHTML() {
   const t = S.invTotal;
@@ -500,6 +535,7 @@ function invTotalHTML() {
     ${t.note ? `<div style="font-size:13px;color:var(--mut);white-space:pre-wrap;margin:0 0 8px">📝 ${esc(t.note)}</div>` : ''}
     <div class="meta"><span>Apuntado en la app después del ${fmtD(t.to)}</span><b style="color:${balCol(i.after)}">${sgn(i.after)}</b></div>
     <div class="meta" style="margin-top:4px"><span>Total hasta hoy</span><b style="color:${balCol(i.total)}">${sgn(i.total)}</b></div>
+    ${splitHTML(i)}
   </div>`;
 }
 function invTotalSheet(catId) {
@@ -512,6 +548,8 @@ function invTotalSheet(catId) {
     <input type="date" id="to" value="${t ? t.to : dayStr(Date.now())}">
     <div class="chips"><button class="chip" data-s="win">🏆 Ganado</button><button class="chip" data-s="loss">💸 Perdido</button></div>
     <input type="number" id="amt" inputmode="decimal" step="0.01" placeholder="Importe total (€)" value="${t ? Math.abs(t.amount) : ''}">
+    <div class="meta" style="margin:4px 0 6px"><span>Reparto aproximado hasta esa fecha (€, negativo = pérdida)</span></div>
+    ${TIPOS.map(([k, em, nm]) => { const r = t && t.split && t.split[k]; return `<div style="display:flex;gap:8px;align-items:center"><span style="flex:0 0 104px;font-size:14px">${em} ${nm}</span><input type="number" inputmode="decimal" step="0.01" data-lo="${k}" placeholder="desde" value="${r ? r[0] : ''}"><input type="number" inputmode="decimal" step="0.01" data-hi="${k}" placeholder="hasta" value="${r ? r[1] : ''}"></div>`; }).join('')}
     <textarea id="tnote" rows="4" placeholder="Nota (opcional): por ejemplo, qué incluye o si es aproximado">${esc(t && t.note ? t.note : '')}</textarea>
     <button class="btn" id="ok">Guardar</button>
     ${t ? '<button class="btn danger" id="del" style="margin-top:12px">🗑️ Quitar balance total</button>' : ''}`);
@@ -525,7 +563,16 @@ function invTotalSheet(catId) {
     if (!from || !to) return toast('Pon las dos fechas', 'var(--warn)');
     if (from > to) return toast('La fecha "desde" es posterior a "hasta"', 'var(--warn)');
     if (isNaN(a) || a < 0) return o.querySelector('#amt').focus();
+    const split = {};
+    TIPOS.forEach(([k]) => {
+      const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isNaN(n) ? null : rd(n); };
+      let lo = num(o.querySelector(`[data-lo="${k}"]`).value), hi = num(o.querySelector(`[data-hi="${k}"]`).value);
+      if (lo === null && hi === null) return;
+      if (lo === null) lo = hi; if (hi === null) hi = lo;
+      split[k] = [lo, hi];
+    });
     S.invTotal = {from, to, amount: sign === 'loss' ? -rd(a) : rd(a), note: o.querySelector('#tnote').value.trim()};
+    if (Object.keys(split).length) S.invTotal.split = split;
     save(); render(); catSheet(catId);
     toast('✅ Balance total guardado', 'var(--ok)');
   };
@@ -663,7 +710,8 @@ async function exportBackup(manual) {
   }
   const m = getMeta(); m.last = Date.now(); m.hash = dataHash(); setMeta(m);
   toast('💾 Copia guardada: ' + name, 'var(--ok)');
-  render();
+  const ae = document.activeElement;
+  if (!ae || !/INPUT|TEXTAREA/.test(ae.tagName)) render(); // no borrar lo que estás escribiendo
   return true;
 }
 // Automática: en el primer toque tras abrir la app, si toca copia y hay cambios (el navegador exige un gesto del usuario)
@@ -756,11 +804,13 @@ function editExpense(expId, catId) {
     <input type="text" id="note" placeholder="Nombre / nota (opcional)" value="${esc(exp.note || '')}">
     ${out ? '' : `<div class="meta" style="margin:2px 0 8px"><span>Categoría</span></div>
     <div class="chips" id="mv">${S.cats.map(k => `<button class="chip ${k.id === catId ? 'on' : ''}" data-mv="${esc(k.id)}">${esc(k.emoji)} ${esc(k.name)}</button>`).join('')}</div>`}
+    ${c.tracker ? `<div class="meta" style="margin:2px 0 8px"><span>Tipo</span></div><div class="chips">${tipoChips(tipoOf(exp), 'data-et')}</div>` : ''}
     ${(out || c.tracker) ? '' : `<label class="share" id="shEd"><input type="checkbox" id="shE" ${exp.shared ? 'checked' : ''}><span>👥 Compartido con mi pareja<small>Solo orientativo: no resta del Tricount</small></span></label>`}
     <button class="btn" id="ok">Guardar cambios</button>
     <button class="btn danger" id="del" style="margin-top:12px">🗑️ Borrar este ${out ? 'movimiento' : (c.tracker ? 'inversión' : 'gasto')}</button>`);
   o.querySelector('#x').onclick = closeSheet;
-  let dest = catId;
+  let dest = catId, etipo = tipoOf(exp);
+  o.querySelectorAll('[data-et]').forEach(b => b.onclick = () => { etipo = b.dataset.et; o.querySelectorAll('[data-et]').forEach(x => x.classList.toggle('on', x === b)); });
   const syncSh = () => {
     const sh = o.querySelector('#shEd'); if (!sh) return;
     const dc = S.cats.find(k => k.id === dest);
@@ -778,6 +828,7 @@ function editExpense(expId, catId) {
     exp.note = o.querySelector('#note').value.trim();
     const dc = S.cats.find(k => k.id === dest) || c;
     exp.cat = dc.id;
+    if (dc.tracker) exp.tipo = etipo; else delete exp.tipo;
     const shE = o.querySelector('#shE');
     if (dc.tracker) delete exp.shared;
     else if (shE) { if (shE.checked) exp.shared = true; else delete exp.shared; }
@@ -801,7 +852,7 @@ function catSheet(id) {
     ${c.tracker ? `<div class="meta" style="margin-bottom:8px"><span>Ganado ${fmt(wins)}</span><b style="color:${bal >= 0 ? 'var(--ok)' : 'var(--bad)'}">Balance ${sgn(bal)}</b></div>` : ''}
     ${c.tracker ? invTotalHTML() : ''}
     ${c.tracker ? pendListHTML(id) : ''}
-    ${list.length ? list.map(e => { const out = e.kind === 'out'; return `<div class="exp"><div><span style="color:${out ? 'var(--ok)' : 'inherit'}">${out ? '+' : ''}${fmt(e.amount)}${out ? ' ganado' : (c.tracker ? ' perdido' : '')}</span>${e.shared ? ' 👥' : ''}<small>${new Date(e.ts).toLocaleDateString('es-ES', {day: 'numeric', month: 'short'})}${e.note ? ' · ' + esc(e.note) : ''}${e.shared ? ' · tu mitad ' + fmt(half(e.amount)) : ''}</small></div><div><button data-edit="${esc(e.id)}" aria-label="Editar" style="background:none;border:0;color:var(--txt);padding:6px;font-size:18px">✏️</button><button data-del="${esc(e.id)}" aria-label="Borrar">🗑️</button></div></div>`; }).join('') : '<div class="empty">Aún no hay movimientos este mes</div>'}
+    ${list.length ? list.map(e => { const out = e.kind === 'out'; return `<div class="exp"><div><span style="color:${out ? 'var(--ok)' : 'inherit'}">${out ? '+' : ''}${fmt(e.amount)}${out ? ' ganado' : (c.tracker ? ' perdido' : '')}${c.tracker ? ' · ' + tipoLbl(tipoOf(e)) : ''}</span>${e.shared ? ' 👥' : ''}<small>${new Date(e.ts).toLocaleDateString('es-ES', {day: 'numeric', month: 'short'})}${e.note ? ' · ' + esc(e.note) : ''}${e.shared ? ' · tu mitad ' + fmt(half(e.amount)) : ''}</small></div><div><button data-edit="${esc(e.id)}" aria-label="Editar" style="background:none;border:0;color:var(--txt);padding:6px;font-size:18px">✏️</button><button data-del="${esc(e.id)}" aria-label="Borrar">🗑️</button></div></div>`; }).join('') : '<div class="empty">Aún no hay movimientos este mes</div>'}
     ${c.tracker ? `${overLimit(c) ? `<div style="color:var(--bad);padding:10px;text-align:center;font-weight:600;border-radius:12px;background:var(--card2);margin-top:12px">⚠️ Te has pasado del límite: pérdida ${fmt(sp)} de ${fmt(availOf(c))} (${fmt(sp - availOf(c))} de más)</div>` : ''}<button class="btn" id="addIn">💸 Perdido</button><button class="btn sec" id="addOut">🏆 Ganado</button><button class="btn sec" id="addPend">⏳ Pendiente</button>` : `<button class="btn" id="add">➕ Añadir gasto aquí</button>`}`);
   o.querySelector('#x').onclick = closeSheet;
   if (c.tracker) {
@@ -1009,6 +1060,8 @@ document.getElementById('app').addEventListener('click', e => {
   if (e.target.closest('[data-bk]')) return exportBackup(true);
   const pl = e.target.closest('[data-plan]'); if (pl) return planSheet(pl.dataset.plan);
   if (e.target.closest('[data-addplan]')) return planSheet(null);
+  const qt = e.target.closest('[data-qt]');
+  if (qt) { setTipo(qt.dataset.qt); qt.parentElement.querySelectorAll('[data-qt]').forEach(b => b.classList.toggle('on', b === qt)); return; }
   const qb = e.target.closest('[data-qk]');
   if (qb) { const row = qb.closest('[data-q]'); return quickInv(row.dataset.q, qb.dataset.qk, row.querySelector('.qamt').value); }
   if (e.target.closest('.qrow')) return;
