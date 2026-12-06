@@ -669,25 +669,31 @@ function backupDue() {
   const every = m.freq === 'weekly' ? 6.5 * 864e5 : 20 * 36e5;
   return Date.now() - m.last > every;
 }
+function lastTxt(ts) {
+  if (!ts) return 'nunca';
+  const d = new Date(ts), hm = d.toLocaleTimeString('es-ES', {hour: '2-digit', minute: '2-digit'});
+  const diff = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 864e5);
+  return (diff === 0 ? 'hoy' : diff === 1 ? 'ayer' : d.toLocaleDateString('es-ES', {day: 'numeric', month: 'short'})) + ' a las ' + hm;
+}
 function backupInfo() {
   const m = getMeta();
   if (!m.last) return 'Aún no has guardado ninguna copia en un archivo.';
   const d = Math.floor((Date.now() - m.last) / 864e5);
-  return 'Última copia en archivo: ' + (d === 0 ? 'hoy' : d === 1 ? 'ayer' : 'hace ' + d + ' días') + (dataHash() === m.hash ? ' (sin cambios desde entonces)' : '');
+  return 'Última copia en archivo: ' + lastTxt(m.last) + (dataHash() === m.hash ? ' (sin cambios desde entonces)' : '');
 }
 function backupBanner() {
-  const m = getMeta();
-  if (m.freq === 'off' || dataHash() === m.hash) return '';
-  const d = m.last ? Math.floor((Date.now() - m.last) / 864e5) : null;
-  if (d !== null && d < 3) return '';
-  return `<div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--warn)"><span style="font-size:14px">💾 ${d === null ? 'Aún no has guardado ninguna copia' : 'Hace ' + d + ' días sin copia de seguridad'}</span><button class="btn" data-bk="1" style="width:auto;margin:0;padding:10px 14px;font-size:14px">Guardar</button></div>`;
+  const m = getMeta(), changed = dataHash() !== m.hash;
+  const old = !m.last || Date.now() - m.last > 24 * 36e5;
+  const warn = m.freq !== 'off' && changed && old;
+  return `<div style="margin-bottom:12px"><button class="btn ${warn ? '' : 'sec'}" data-bk="1" style="margin:0;${warn ? 'background:var(--bad);color:#fff' : ''}">💾 Guardar copia (JSON)</button><div style="text-align:center;font-size:13px;margin-top:6px;font-weight:${warn ? 700 : 400};color:${warn ? 'var(--bad)' : 'var(--mut)'}">${warn ? '⚠️ ' : ''}Última copia: ${lastTxt(m.last)}${!changed && m.last ? ' · sin cambios desde entonces' : ''}</div></div>`;
 }
 let lastExp = 0;
 async function exportBackup(manual) {
   if (Date.now() - lastExp < 3000) return false; // evita duplicados (toque automático + botón)
   lastExp = Date.now();
   const json = JSON.stringify(S, null, 2);
-  const name = 'presupuesto-' + dayStr(Date.now()) + '.json';
+  const nd = new Date(), pad = n => String(n).padStart(2, '0');
+  const name = 'presupuesto-' + dayStr(Date.now()) + '_' + pad(nd.getHours()) + pad(nd.getMinutes()) + '.json';
   let done = false;
   try {
     const file = new File([json], name, {type: 'application/json'});
